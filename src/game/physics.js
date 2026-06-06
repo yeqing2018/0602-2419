@@ -164,9 +164,10 @@ export function createRack() {
 
   const rackOrder = [
     [1],
-    [9, 2],
-    [3, 8, 4],
-    [7, 6, 5, 0]
+    [2, 3],
+    [4, 9, 5],
+    [6, 7],
+    [8]
   ]
 
   let rowIndex = 0
@@ -181,11 +182,7 @@ export function createRack() {
     rowIndex++
   }
 
-  const cueBall = balls.find(b => b.id === 0)
-  if (cueBall) {
-    cueBall.x = TABLE_WIDTH * 0.25
-    cueBall.y = TABLE_HEIGHT / 2
-  }
+  balls.push(new Ball(0, TABLE_WIDTH * 0.25, TABLE_HEIGHT / 2))
 
   return balls
 }

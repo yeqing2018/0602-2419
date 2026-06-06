@@ -147,9 +147,10 @@ const updateGameState = (state) => {
   players[1].score = rules.players[1].score
   players[1].pocketedBalls = [...rules.players[1].pocketedBalls]
 
-  if (isGameOver.value) {
+  if (isGameOver.value && rules.winner) {
     winnerId.value = rules.winner
-    winnerName.value = rules.players.find(p => p.id === rules.winner).name
+    const winner = rules.players.find(p => p.id === rules.winner)
+    winnerName.value = winner ? winner.name : ''
     showGameOver.value = true
   }
 }

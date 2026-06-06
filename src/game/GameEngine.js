@@ -119,16 +119,26 @@ export class GameEngine {
         const ballA = this.balls[i]
         const ballB = this.balls[j]
 
+        let cueBallWasMoving = false
+        let cueBallId = -1
+        let otherBallId = -1
+
         if (cueBall && !cueBall.pocketed) {
-          const wasMoving = cueBall.isMoving()
-          if (ballA.id === 0 && ballA.checkBallCollision(ballB) && wasMoving) {
-            this.rules.recordCueBallCollision(ballB.id)
-          } else if (ballB.id === 0 && ballB.checkBallCollision(ballA) && wasMoving) {
-            this.rules.recordCueBallCollision(ballA.id)
+          cueBallWasMoving = cueBall.isMoving()
+          if (ballA.id === 0) {
+            cueBallId = 0
+            otherBallId = ballB.id
+          } else if (ballB.id === 0) {
+            cueBallId = 0
+            otherBallId = ballA.id
           }
         }
 
-        ballA.checkBallCollision(ballB)
+        const collided = ballA.checkBallCollision(ballB)
+
+        if (collided && cueBallId === 0 && cueBallWasMoving) {
+          this.rules.recordCueBallCollision(otherBallId)
+        }
       }
     }
   }
@@ -166,6 +176,8 @@ export class GameEngine {
     if (isValidCueBallPosition(x, y, this.balls)) {
       cueBall.x = x
       cueBall.y = y
+      this.rules.isFreeBall = false
+      this.rules.message = `请击打 ${this.rules.lowestBall ? this.rules.lowestBall.id : '-'} 号球`
       this.notifyUpdate()
       return true
     }
