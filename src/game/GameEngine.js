@@ -1,33 +1,79 @@
 import {
   createRack,
+  createTrainingSetup,
   checkAllBallsStopped,
   isValidCueBallPosition,
   TABLE_WIDTH,
   TABLE_HEIGHT,
-  MAX_POWER
+  MAX_POWER,
+  predictShotPath
 } from './physics.js'
-import { RuleEngine, GameState } from './rules.js'
+import { RuleEngine, GameState, GameMode } from './rules.js'
+import { AIOpponent, Difficulty, AIStyle } from './AI.js'
 
 export class GameEngine {
-  constructor() {
+  constructor(mode = GameMode.NINE_BALL) {
     this.balls = []
-    this.rules = new RuleEngine()
+    this.rules = new RuleEngine(mode)
     this.animationId = null
     this.onUpdate = null
     this.onGameStateChange = null
+    this.gameMode = mode
+    this.isAIGame = false
+    this.ai = null
+    this.aiPlayerId = 2
+    this.trainingType = 'straight'
+    this.aimPrediction = { path: [], predicted: [] }
     this.init()
   }
 
   init() {
-    this.balls = createRack()
+    if (this.gameMode === GameMode.TRAINING) {
+      this.balls = createTrainingSetup(this.trainingType)
+    } else {
+      this.balls = createRack(this.gameMode)
+    }
     this.rules.reset()
+    this.rules.setMode(this.gameMode)
+  }
+
+  setGameMode(mode, trainingType = 'straight') {
+    this.gameMode = mode
+    this.trainingType = trainingType
+    this.stopAnimation()
+    if (mode === GameMode.TRAINING) {
+      this.balls = createTrainingSetup(trainingType)
+    } else {
+      this.balls = createRack(mode)
+    }
+    this.rules.reset()
+    this.rules.setMode(mode)
+    this.notifyUpdate()
+  }
+
+  setAIOpponent(enabled, difficulty = Difficulty.MEDIUM, style = AIStyle.BALANCED) {
+    this.isAIGame = enabled
+    if (enabled) {
+      this.ai = new AIOpponent(difficulty, style)
+      this.rules.players[1].name = `AI (${difficulty})`
+    } else {
+      this.ai = null
+      this.rules.players[1].name = '玩家2'
+    }
   }
 
   startGame() {
-    this.balls = createRack()
+    this.stopAnimation()
+    if (this.gameMode === GameMode.TRAINING) {
+      this.balls = createTrainingSetup(this.trainingType)
+    } else {
+      this.balls = createRack(this.gameMode)
+    }
     this.rules.reset()
+    this.rules.setMode(this.gameMode)
     this.rules.startAiming(this.balls)
     this.notifyUpdate()
+    this.checkAITurn()
   }
 
   resetGame() {
@@ -49,12 +95,24 @@ export class GameEngine {
         balls: this.balls,
         rules: this.rules,
         tableWidth: TABLE_WIDTH,
-        tableHeight: TABLE_HEIGHT
+        tableHeight: TABLE_HEIGHT,
+        gameMode: this.gameMode,
+        isAIGame: this.isAIGame,
+        aimPrediction: this.aimPrediction
       })
     }
   }
 
-  shoot(angle, power) {
+  updateAimPrediction(angle, power) {
+    const cueBall = this.balls.find(b => b.id === 0 && !b.pocketed)
+    if (cueBall && this.rules.gameState === GameState.AIMING) {
+      this.aimPrediction = predictShotPath(cueBall, angle, power, this.balls)
+    } else {
+      this.aimPrediction = { path: [], predicted: [] }
+    }
+  }
+
+  shoot(angle, power, spinX = 0, spinY = 0) {
     if (!this.rules.canShoot()) return false
 
     const cueBall = this.balls.find(b => b.id === 0)
@@ -63,8 +121,10 @@ export class GameEngine {
     const actualPower = Math.min(power, MAX_POWER)
     cueBall.vx = Math.cos(angle) * actualPower
     cueBall.vy = Math.sin(angle) * actualPower
+    cueBall.applySpin(spinX, spinY, actualPower)
 
     this.rules.startShooting()
+    this.aimPrediction = { path: [], predicted: [] }
     this.startAnimation()
     this.notifyUpdate()
     return true
@@ -151,6 +211,8 @@ export class GameEngine {
       cueBall.y = TABLE_HEIGHT / 2
       cueBall.vx = 0
       cueBall.vy = 0
+      cueBall.spinX = 0
+      cueBall.spinY = 0
     }
 
     const result = this.rules.resolveTurn(this.balls)
@@ -165,6 +227,26 @@ export class GameEngine {
     }
 
     this.notifyUpdate()
+
+    if (!this.rules.isGameOver()) {
+      this.checkAITurn()
+    }
+  }
+
+  async checkAITurn() {
+    if (!this.isAIGame || !this.ai) return
+    if (this.rules.currentPlayer !== this.aiPlayerId) return
+    if (this.rules.gameState !== GameState.AIMING) return
+    if (this.rules.isFreeBall) {
+      this.placeCueBall(TABLE_WIDTH * 0.25, TABLE_HEIGHT / 2)
+    }
+
+    const shot = await this.ai.calculateShot(this.balls, this.gameMode)
+    if (shot) {
+      setTimeout(() => {
+        this.shoot(shot.angle, shot.power, shot.spinX || 0, shot.spinY || 0)
+      }, 500)
+    }
   }
 
   placeCueBall(x, y) {
@@ -177,8 +259,11 @@ export class GameEngine {
       cueBall.x = x
       cueBall.y = y
       this.rules.isFreeBall = false
-      this.rules.message = `请击打 ${this.rules.lowestBall ? this.rules.lowestBall.id : '-'} 号球`
+      if (this.rules.lowestBall) {
+        this.rules.message = `请击打 ${this.rules.lowestBall.id} 号球`
+      }
       this.notifyUpdate()
+      this.checkAITurn()
       return true
     }
     return false
@@ -208,3 +293,5 @@ export class GameEngine {
     return this.rules.isGameOver()
   }
 }
+
+export { GameMode, Difficulty, AIStyle }

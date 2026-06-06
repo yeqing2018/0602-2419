@@ -13,15 +13,25 @@ export const FoulType = {
   CUE_BALL_POCKETED: 'cue_ball_pocketed',
   NO_BALL_HIT: 'no_ball_hit',
   WRONG_FIRST_BALL: 'wrong_first_ball',
-  NO_BALL_POCKETED_OR_CUSHION: 'no_ball_pocketed_or_cushion'
+  NO_BALL_POCKETED_OR_CUSHION: 'no_ball_pocketed_or_cushion',
+  THREE_FOULS: 'three_fouls'
+}
+
+export const GameMode = {
+  NINE_BALL: 'nine-ball',
+  TEN_BALL: 'ten-ball',
+  STRAIGHT_POOL: 'straight-pool',
+  TRAINING: 'training',
+  TOURNAMENT: 'tournament'
 }
 
 export class RuleEngine {
-  constructor() {
+  constructor(mode = GameMode.NINE_BALL) {
+    this.mode = mode
     this.currentPlayer = 1
     this.players = [
-      { id: 1, name: '玩家1', score: 0, pocketedBalls: [] },
-      { id: 2, name: '玩家2', score: 0, pocketedBalls: [] }
+      { id: 1, name: '玩家1', score: 0, pocketedBalls: [], consecutiveFouls: 0 },
+      { id: 2, name: '玩家2', score: 0, pocketedBalls: [], consecutiveFouls: 0 }
     ]
     this.gameState = GameState.IDLE
     this.foulType = FoulType.NONE
@@ -35,6 +45,13 @@ export class RuleEngine {
     this.anyBallHitCushionAfterFirstHit = false
     this.lowestBall = null
     this.message = ''
+    this.targetScore = mode === GameMode.STRAIGHT_POOL ? 100 : null
+    this.breakShot = true
+  }
+
+  setMode(mode) {
+    this.mode = mode
+    this.targetScore = mode === GameMode.STRAIGHT_POOL ? 100 : null
   }
 
   reset() {
@@ -42,6 +59,7 @@ export class RuleEngine {
     this.players.forEach(p => {
       p.score = 0
       p.pocketedBalls = []
+      p.consecutiveFouls = 0
     })
     this.gameState = GameState.IDLE
     this.foulType = FoulType.NONE
@@ -49,6 +67,7 @@ export class RuleEngine {
     this.isFreeBall = false
     this.winner = null
     this.message = ''
+    this.breakShot = true
     this.resetTurnTracking()
   }
 
@@ -64,10 +83,21 @@ export class RuleEngine {
 
   startAiming(balls) {
     this.resetTurnTracking()
-    this.lowestBall = getLowestNumberedBallOnTable(balls)
+    if (this.mode === GameMode.NINE_BALL || this.mode === GameMode.TEN_BALL || this.mode === GameMode.TOURNAMENT) {
+      this.lowestBall = getLowestNumberedBallOnTable(balls)
+    } else if (this.mode === GameMode.STRAIGHT_POOL) {
+      this.lowestBall = null
+    } else {
+      this.lowestBall = getLowestNumberedBallOnTable(balls)
+    }
     this.gameState = GameState.AIMING
     if (this.lowestBall) {
       this.message = `请击打 ${this.lowestBall.id} 号球`
+    } else if (this.mode === GameMode.STRAIGHT_POOL) {
+      this.message = '自由选择目标球'
+    }
+    if (this.breakShot) {
+      this.message = '开球！'
     }
   }
 
@@ -110,26 +140,65 @@ export class RuleEngine {
       return true
     }
 
-    if (this.lowestBall && this.firstBallHit !== this.lowestBall.id) {
-      this.foulType = FoulType.WRONG_FIRST_BALL
-      this.foulMessage = `首击必须是 ${this.lowestBall.id} 号球！`
-      return true
+    if (this.mode === GameMode.NINE_BALL || this.mode === GameMode.TEN_BALL || this.mode === GameMode.TOURNAMENT) {
+      if (this.lowestBall && this.firstBallHit !== this.lowestBall.id) {
+        this.foulType = FoulType.WRONG_FIRST_BALL
+        this.foulMessage = `首击必须是 ${this.lowestBall.id} 号球！`
+        return true
+      }
     }
 
-    if (!this.anyBallPocketedThisTurn && !this.anyBallHitCushionAfterFirstHit) {
-      this.foulType = FoulType.NO_BALL_POCKETED_OR_CUSHION
-      this.foulMessage = '击球后必须有球入袋或碰库！'
-      return true
+    if (this.breakShot) {
+      if (!this.anyBallHitCushionAfterFirstHit && !this.anyBallPocketedThisTurn) {
+        this.foulType = FoulType.NO_BALL_POCKETED_OR_CUSHION
+        this.foulMessage = '开球必须有球入袋或4颗球碰库！'
+        return true
+      }
+    } else {
+      if (!this.anyBallPocketedThisTurn && !this.anyBallHitCushionAfterFirstHit) {
+        this.foulType = FoulType.NO_BALL_POCKETED_OR_CUSHION
+        this.foulMessage = '击球后必须有球入袋或碰库！'
+        return true
+      }
     }
 
     return false
   }
 
-  checkWinCondition() {
-    const nineBallPocketed = this.pocketedThisTurn.includes(9)
-    if (nineBallPocketed && this.foulType === FoulType.NONE) {
+  checkWinCondition(balls) {
+    const currentPlayer = this.players.find(p => p.id === this.currentPlayer)
+
+    if (this.mode === GameMode.NINE_BALL || this.mode === GameMode.TOURNAMENT) {
+      const nineBallPocketed = this.pocketedThisTurn.includes(9)
+      if (nineBallPocketed && this.foulType === FoulType.NONE) {
+        return true
+      }
+    }
+
+    if (this.mode === GameMode.TEN_BALL) {
+      const tenBallPocketed = this.pocketedThisTurn.includes(10)
+      if (tenBallPocketed && this.foulType === FoulType.NONE && this.firstBallHit === this.lowestBall?.id) {
+        return true
+      }
+    }
+
+    if (this.mode === GameMode.STRAIGHT_POOL) {
+      if (currentPlayer.score >= this.targetScore) {
+        return true
+      }
+    }
+
+    const activeBalls = balls.filter(b => b.id !== 0 && !b.pocketed)
+    if (activeBalls.length === 0 && this.foulType === FoulType.NONE) {
       return true
     }
+
+    if (currentPlayer.consecutiveFouls >= 3) {
+      this.foulType = FoulType.THREE_FOULS
+      this.foulMessage = '连续三次犯规！'
+      return false
+    }
+
     return false
   }
 
@@ -137,29 +206,49 @@ export class RuleEngine {
     this.gameState = GameState.CHECKING
 
     const isFoul = this.checkFoul()
-    const isWin = this.checkWinCondition()
+    const isWin = this.checkWinCondition(balls)
+
+    const currentPlayer = this.players.find(p => p.id === this.currentPlayer)
+
+    if (isFoul) {
+      currentPlayer.consecutiveFouls++
+    } else {
+      currentPlayer.consecutiveFouls = 0
+    }
 
     if (isWin) {
       this.winner = this.currentPlayer
       this.gameState = GameState.GAME_OVER
-      this.players.find(p => p.id === this.currentPlayer).score++
-      this.message = `🎉 ${this.players.find(p => p.id === this.currentPlayer).name} 获胜！`
+      currentPlayer.score++
+      this.message = `🎉 ${currentPlayer.name} 获胜！`
       return { isFoul: false, isWin: true }
     }
 
-    const player = this.players.find(p => p.id === this.currentPlayer)
     const validPocketedBalls = this.pocketedThisTurn.filter(id => id !== 0)
-    player.pocketedBalls.push(...validPocketedBalls)
+
+    if (!isFoul) {
+      if (this.mode === GameMode.STRAIGHT_POOL) {
+        currentPlayer.score += validPocketedBalls.length
+      }
+      currentPlayer.pocketedBalls.push(...validPocketedBalls)
+    }
 
     if (isFoul) {
       this.isFreeBall = true
       this.message = `犯规：${this.foulMessage} 对方获得自由球`
       this.switchPlayer()
+      this.breakShot = false
       return { isFoul: true, isWin: false }
     }
 
+    this.breakShot = false
+
     if (this.anyBallPocketedThisTurn) {
-      this.message = '好球！继续击球'
+      if (this.mode === GameMode.STRAIGHT_POOL) {
+        this.message = `好球！得${validPocketedBalls.length}分，当前${currentPlayer.score}分，继续击球`
+      } else {
+        this.message = '好球！继续击球'
+      }
       this.startAiming(balls)
       return { isFoul: false, isWin: false, continueTurn: true }
     }
