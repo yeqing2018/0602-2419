@@ -402,18 +402,18 @@ const winner = computed(() => {
 
 const updateGameState = () => {
   if (!engine) return
-  rules.state = engine.rules.state
-  rules.currentPlayerIndex = engine.rules.currentPlayerIndex
-  rules.lowestBallId = engine.rules.lowestBallId
+  rules.state = engine.rules.gameState
+  rules.currentPlayerIndex = engine.rules.currentPlayer - 1
+  rules.lowestBallId = engine.rules.lowestBall?.id || null
   rules.isFreeBall = engine.rules.isFreeBall
-  rules.winner = engine.rules.winner
+  rules.winner = engine.rules.winner ? engine.rules.winner - 1 : null
   rules.targetScore = engine.rules.targetScore
   rules.consecutiveFouls = engine.rules.consecutiveFouls
   rules.breakShot = engine.rules.breakShot
 
   engine.rules.players.forEach((p, idx) => {
     rules.players[idx].name = p.name
-    rules.players[idx].isAI = p.isAI
+    rules.players[idx].isAI = (idx === 1 && engine.isAIGame)
     rules.players[idx].pocketedBalls = [...(p.pocketedBalls || [])]
     rules.players[idx].wins = p.wins || 0
     rules.players[idx].score = p.score || 0
@@ -424,21 +424,19 @@ const updateGameState = () => {
 
 const gameLoop = () => {
   if (engine) {
-    engine.update()
     updateGameState()
 
-    if (engine.rules.state === GameState.AIMING && engine.aiEnabled) {
-      const currentPlayer = engine.rules.players[engine.rules.currentPlayerIndex]
-      if (currentPlayer.isAI) {
+    if (engine.rules.gameState === GameState.AIMING && engine.isAIGame) {
+      if (engine.rules.currentPlayer === 2 && !engine.animationId) {
         engine.checkAITurn().then(shot => {
           if (shot) {
-            showMessage(`${currentPlayer.name} 击球中...`, 'info', 1500)
+            showMessage(`${engine.rules.players[1].name} 击球中...`, 'info', 1500)
           }
         })
       }
     }
 
-    if (engine.rules.state === GameState.GAME_OVER && engine.rules.winner !== null) {
+    if (engine.rules.gameState === GameState.GAME_OVER && engine.rules.winner !== null) {
       handleGameOver()
     }
   }
@@ -567,6 +565,7 @@ const initGameEngine = (forceAI = null, forceDiff = null, forceStyle = null) => 
     showMessage(`轮到 ${playerName}`, 'info', 1200)
   }
 
+  engine.startGame()
   updateGameState()
   gameLoop()
   showMessage('游戏开始！', 'success', 2000)
@@ -575,6 +574,7 @@ const initGameEngine = (forceAI = null, forceDiff = null, forceStyle = null) => 
 const restartGame = () => {
   if (selectedMode.value === 'training') {
     engine.setGameMode(GameMode.TRAINING, selectedTrainingType.value)
+    engine.startGame()
     updateGameState()
     if (!gameLoopId) gameLoop()
     showMessage('训练重置', 'info', 1500)
@@ -587,6 +587,7 @@ const restartGame = () => {
 const resetTrainingDrill = () => {
   if (engine) {
     engine.setGameMode(GameMode.TRAINING, selectedTrainingType.value)
+    engine.startGame()
     updateGameState()
     showMessage('球型已重置', 'info', 1500)
   }
@@ -599,6 +600,7 @@ const nextTrainingDrill = () => {
   selectedTrainingType.value = types[nextIdx]
   if (engine) {
     engine.setGameMode(GameMode.TRAINING, selectedTrainingType.value)
+    engine.startGame()
     updateGameState()
     const names = { straight: '直线球', angle: '角度球', bank: '翻袋球', combination: '组合球' }
     showMessage(`切换到：${names[selectedTrainingType.value]}`, 'info', 1500)
